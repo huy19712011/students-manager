@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Students Manager</title>
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+            margin: 0;
+            background: #f4f6f9;
+            color: #222;
+        }
+        header {
+            background: #2f5d8a;
+            color: #fff;
+            padding: 1rem 2rem;
+        }
+        header h1 { margin: 0; font-size: 1.5rem; }
+        main {
+            max-width: 900px;
+            margin: 2rem auto;
+            padding: 0 1rem;
+            display: grid;
+            gap: 1.5rem;
+        }
+        .card {
+            background: #fff;
+            border-radius: 8px;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+            padding: 1.5rem;
+        }
+        .card h2 { margin-top: 0; font-size: 1.2rem; }
+        form {
+            display: grid;
+            grid-template-columns: 2fr 1fr 1fr auto;
+            gap: 0.75rem;
+            align-items: end;
+        }
+        label { display: flex; flex-direction: column; font-size: 0.85rem; gap: 0.25rem; }
+        input {
+            padding: 0.5rem;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            font-size: 1rem;
+        }
+        input.invalid { border-color: #c0392b; }
+        .field-error { color: #c0392b; font-size: 0.75rem; min-height: 1em; }
+        .actions { display: flex; gap: 0.5rem; }
+        button {
+            padding: 0.55rem 1rem;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 0.9rem;
+        }
+        button.primary { background: #2f5d8a; color: #fff; }
+        button.secondary { background: #ddd; }
+        button.danger { background: #c0392b; color: #fff; }
+        button:disabled { opacity: 0.6; cursor: default; }
+        table { width: 100%; border-collapse: collapse; }
+        th, td { padding: 0.6rem; text-align: left; border-bottom: 1px solid #eee; }
+        th { background: #f0f3f7; }
+        td.row-actions { display: flex; gap: 0.5rem; justify-content: flex-end; }
+        .empty { text-align: center; color: #777; padding: 1.5rem; }
+        #message {
+            padding: 0.75rem 1rem;
+            border-radius: 4px;
+            display: none;
+        }
+        #message.success { display: block; background: #e3f4e8; color: #1e6b37; }
+        #message.error { display: block; background: #fbe4e1; color: #8a2318; }
+        @media (max-width: 640px) {
+            form { grid-template-columns: 1fr; }
+        }
+    </style>
+</head>
+<body>
+<header>
+    <h1>Students Manager</h1>
+</header>
+
+<main>
+    <div id="message" role="status"></div>
+
+    <section class="card">
+        <h2 id="form-title">Add Student</h2>
+        <form id="student-form" novalidate>
+            <input type="hidden" id="student-id">
+            <label>
+                Name
+                <input type="text" id="name" maxlength="100" required>
+                <span class="field-error" data-field="name"></span>
+            </label>
+            <label>
+                Age
+                <input type="number" id="age" min="1" max="150" required>
+                <span class="field-error" data-field="age"></span>
+            </label>
+            <label>
+                Class
+                <input type="text" id="className" maxlength="50" required>
+                <span class="field-error" data-field="className"></span>
+            </label>
+            <div class="actions">
+                <button type="submit" class="primary" id="submit-btn">Add</button>
+                <button type="button" class="secondary" id="cancel-btn" hidden>Cancel</button>
+            </div>
+        </form>
+    </section>
+
+    <section class="card">
+        <h2>Students</h2>
+        <table>
+            <thead>
+            <tr>
+                <th>ID</th>
+                <th>Name</th>
+                <th>Age</th>
+                <th>Class</th>
+                <th></th>
+            </tr>
+            </thead>
+            <tbody id="student-rows"></tbody>
+        </table>
+    </section>
+</main>
+
+<script>
+    const API_URL = '/api/students';
+
+    const form = document.getElementById('student-form');
+    const idInput = document.getElementById('student-id');
+    const nameInput = document.getElementById('name');
+    const ageInput = document.getElementById('age');
+    const classInput = document.getElementById('className');
+    const submitBtn = document.getElementById('submit-btn');
+    const cancelBtn = document.getElementById('cancel-btn');
+    const formTitle = document.getElementById('form-title');
+    const rows = document.getElementById('student-rows');
+    const messageBox = document.getElementById('message');
+
+    let students = [];
+
+    async function request(url, options = {}) {
+        const response = await fetch(url, {
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            ...options
+        });
+        if (response.status === 204) {
+            return null;
+        }
+        const body = await response.json().catch(() => null);
+        if (!response.ok) {
+            const error = new Error(body?.detail || `Request failed with status ${response.status}`);
+            error.fieldErrors = body?.errors || {};
+            throw error;
+        }
+        return body;
+    }
+
+    function showMessage(text, type) {
+        messageBox.textContent = text;
+        messageBox.className = type;
+        clearTimeout(showMessage.timer);
+        showMessage.timer = setTimeout(() => { messageBox.className = ''; }, 4000);
+    }
+
+    function clearFieldErrors() {
+        document.querySelectorAll('.field-error').forEach(el => el.textContent = '');
+        form.querySelectorAll('input').forEach(el => el.classList.remove('invalid'));
+    }
+
+    function showFieldErrors(errors) {
+        Object.entries(errors).forEach(([field, msg]) => {
+            const el = document.querySelector(`.field-error[data-field="${field}"]`);
+            if (el) {
+                el.textContent = msg;
+                document.getElementById(field)?.classList.add('invalid');
+            }
+        });
+    }
+
+    function validate(data) {
+        const errors = {};
+        if (!data.name) errors.name = 'Name is required';
+        if (data.age === null || Number.isNaN(data.age)) errors.age = 'Age is required';
+        else if (!Number.isInteger(data.age) || data.age < 1 || data.age > 150) errors.age = 'Age must be between 1 and 150';
+        if (!data.className) errors.className = 'Class is required';
+        return errors;
+    }
+
+    function render() {
+        rows.replaceChildren();
+        if (students.length === 0) {
+            const tr = document.createElement('tr');
+            const td = document.createElement('td');
+            td.colSpan = 5;
+            td.className = 'empty';
+            td.textContent = 'No students yet. Add one above.';
+            tr.appendChild(td);
+            rows.appendChild(tr);
+            return;
+        }
+        for (const s of students) {
+            const tr = document.createElement('tr');
+            for (const value of [s.id, s.name, s.age, s.className]) {
+                const td = document.createElement('td');
+                td.textContent = value;
+                tr.appendChild(td);
+            }
+            const actions = document.createElement('td');
+            actions.className = 'row-actions';
+
+            const editBtn = document.createElement('button');
+            editBtn.className = 'secondary';
+            editBtn.textContent = 'Edit';
+            editBtn.addEventListener('click', () => startEdit(s));
+
+            const deleteBtn = document.createElement('button');
+            deleteBtn.className = 'danger';
+            deleteBtn.textContent = 'Delete';
+            deleteBtn.addEventListener('click', () => removeStudent(s));
+
+            actions.append(editBtn, deleteBtn);
+            tr.appendChild(actions);
+            rows.appendChild(tr);
+        }
+    }
+
+    async function loadStudents() {
+        try {
+            students = await request(API_URL);
+            render();
+        } catch (e) {
+            showMessage(`Failed to load students: ${e.message}`, 'error');
+        }
+    }
+
+    function startEdit(student) {
+        clearFieldErrors();
+        idInput.value = student.id;
+        nameInput.value = student.name;
+        ageInput.value = student.age;
+        classInput.value = student.className;
+        formTitle.textContent = `Edit Student #${student.id}`;
+        submitBtn.textContent = 'Update';
+        cancelBtn.hidden = false;
+        nameInput.focus();
+    }
+
+    function resetForm() {
+        form.reset();
+        idInput.value = '';
+        clearFieldErrors();
+        formTitle.textContent = 'Add Student';
+        submitBtn.textContent = 'Add';
+        cancelBtn.hidden = true;
+    }
+
+    async function removeStudent(student) {
+        if (!confirm(`Delete student "${student.name}"?`)) return;
+        try {
+            await request(`${API_URL}/${student.id}`, { method: 'DELETE' });
+            if (idInput.value === String(student.id)) resetForm();
+            showMessage('Student deleted', 'success');
+            await loadStudents();
+        } catch (e) {
+            showMessage(e.message, 'error');
+        }
+    }
+
+    form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        clearFieldErrors();
+
+        const data = {
+            name: nameInput.value.trim(),
+            age: ageInput.value === '' ? null : Number(ageInput.value),
+            className: classInput.value.trim()
+        };
+
+        const errors = validate(data);
+        if (Object.keys(errors).length > 0) {
+            showFieldErrors(errors);
+            return;
+        }
+
+        const id = idInput.value;
+        submitBtn.disabled = true;
+        try {
+            if (id) {
+                await request(`${API_URL}/${id}`, { method: 'PUT', body: JSON.stringify(data) });
+                showMessage('Student updated', 'success');
+            } else {
+                await request(API_URL, { method: 'POST', body: JSON.stringify(data) });
+                showMessage('Student added', 'success');
+            }
+            resetForm();
+            await loadStudents();
+        } catch (e) {
+            showFieldErrors(e.fieldErrors || {});
+            showMessage(e.message, 'error');
+        } finally {
+            submitBtn.disabled = false;
+        }
+    });
+
+    cancelBtn.addEventListener('click', resetForm);
+
+    loadStudents();
+</script>
+</body>
+</html>
